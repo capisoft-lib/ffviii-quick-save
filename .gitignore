@@ -1,0 +1,11 @@
+.local/
+build/
+dist/
+**/bin/
+**/obj/
+*.pdb
+*.log
+*.ff8qs
+*.ff8
+.env
+.env.*
