@@ -15,7 +15,7 @@ if ($Tests) {
         if ($LASTEXITCODE) {throw "Échec du test $test"}
     }
 }
-& cl.exe @flags /LD src\quick.cpp /Fe:build\FF8QuickSave.dll user32.lib shell32.lib bcrypt.lib /link /DYNAMICBASE /NXCOMPAT
+& cl.exe @flags /LD src\quick.cpp /Fe:build\FF8QuickSave.dll user32.lib bcrypt.lib /link /DYNAMICBASE /NXCOMPAT
 if ($LASTEXITCODE) {throw 'Compilation du mod'}
 Copy-Item -LiteralPath mod.xml -Destination build
 [Reflection.Assembly]::LoadFrom("$Junction\SharpCompress.dll") | Out-Null

@@ -5,14 +5,21 @@
 
 namespace quick {
 struct Files {
-    wchar_t current[MAX_PATH]{}, backup[MAX_PATH]{}, temp[MAX_PATH]{}, log[MAX_PATH]{};
-    bool init(const wchar_t* folder) {
-        if (wcslen(folder)>MAX_PATH-30) return false;
-        if (!CreateDirectoryW(folder,nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return false;
-        swprintf_s(current,L"%s\\quick.ff8qs",folder);
-        swprintf_s(backup,L"%s\\previous.ff8qs",folder);
-        swprintf_s(temp,L"%s\\quick.%lu.tmp",folder,GetCurrentProcessId());
-        swprintf_s(log,L"%s\\QuickSave.log",folder);
+    wchar_t folder[MAX_PATH]{}, current[MAX_PATH]{}, backup[MAX_PATH]{}, temp[MAX_PATH]{}, log[MAX_PATH]{};
+    bool configured() const { return current[0]!=L'\0'; }
+    bool init(const wchar_t* path) {
+        const auto length=wcslen(path);
+        const auto slash=[](wchar_t c) { return c==L'\\' || c==L'/'; };
+        const bool drive=length>=3 && path[1]==L':' && slash(path[2]);
+        const bool unc=length>=3 && slash(path[0]) && slash(path[1]) && !slash(path[2]);
+        if (!drive && !unc) return false;
+        const DWORD size=GetFullPathNameW(path,MAX_PATH,folder,nullptr);
+        if (!size || size>MAX_PATH-30) return false;
+        const auto sep=slash(folder[size-1]) ? L"" : L"\\";
+        swprintf_s(current,L"%s%squick.ff8qs",folder,sep);
+        swprintf_s(backup,L"%s%sprevious.ff8qs",folder,sep);
+        swprintf_s(temp,L"%s%squick.%lu.tmp",folder,sep,GetCurrentProcessId());
+        swprintf_s(log,L"%s%sQuickSave.log",folder,sep);
         return true;
     }
     static bool read(const wchar_t* path, Checkpoint& result) {
@@ -36,12 +43,13 @@ struct Files {
         return ok;
     }
     bool write(const Checkpoint& point) const {
-        if (!point.slot.valid()) return false;
+        if (!configured() || !point.slot.valid()) return false;
         const ExtendedSlot extended(point);
         Checkpoint check{};
         if (point.extended && !extended.decode(check)) return false;
         const void* bytes=point.extended ? static_cast<const void*>(&extended) : &point.slot;
         const DWORD size=point.extended ? sizeof(extended) : sizeof(point.slot);
+        if (!CreateDirectoryW(folder,nullptr) && GetLastError()!=ERROR_ALREADY_EXISTS) return false;
         HANDLE f = CreateFileW(temp,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         if (f==INVALID_HANDLE_VALUE) return false;
         DWORD n=0;
@@ -59,6 +67,7 @@ struct Files {
         return ok;
     }
     void note(const char* message) const {
+        if (!configured()) return;
         SYSTEMTIME t; GetLocalTime(&t);
         WIN32_FILE_ATTRIBUTE_DATA a{};
         bool rotate = GetFileAttributesExW(log,GetFileExInfoStandard,&a) && a.nFileSizeLow>65536;

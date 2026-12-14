@@ -1,8 +1,8 @@
 // Junction VIII LoadLibrary plugin, for the FFNx 1.25.2 US Nvidia executable.
 #define WIN32_LEAN_AND_MEAN
 #include "storage.h"
+#include "ffnx_abilities.h"
 #include "ffnx_inventory.h"
-#include <shlobj.h>
 #include <bcrypt.h>
 
 namespace {
@@ -10,6 +10,9 @@ using namespace quick;
 static_assert(sizeof(void*) == 4, "Build for Win32");
 Files files;
 Checkpoint pending;
+Checkpoint sessionSave;
+bool hasSessionSave=false;
+bool invalidFolder=false;
 Byte* pendingItems;
 bool loading = false;
 HWND window;
@@ -27,8 +30,6 @@ template<typename T> T fn(uintptr_t address) { return reinterpret_cast<T>(addres
 using Proc = void (__cdecl*)();
 constexpr DWORD Field = 0x46fee0, World = 0x53f0f0, Title = 0x4a24b0;
 constexpr DWORD Menu = 0x4a22c0, Fight = 0x47cf60, Rewards = 0x4a2690;
-constexpr DWORD Credits = 0x52da20;
-bool initialize=false;
 Encounter<> point{};
 EncounterInventory pointInventory{};
 Callback previousExit;
@@ -129,10 +130,22 @@ void capture(DWORD loop) {
         checkpoint.inventory.project(save);
     }
     slot.seal();
-    if (files.write(checkpoint)) {
+    bool saved=false;
+    if (files.configured()) {
+        saved=files.write(checkpoint);
+    } else if (slot.valid() && (!checkpoint.extended || checkpoint.inventory.valid())) {
+        sessionSave=checkpoint;
+        hasSessionSave=true;
+        saved=true;
+    }
+    if (saved) {
         fn<void(__cdecl*)(int)>(0x4b92c0)(0x13); // game's save-confirmation sound
-        inform(L"F5   Sauvegarde rapide effectuée",checkpoint.extended ?
-               "F5 saved with FFNx inventory":"F5 saved");
+        if (files.configured()) {
+            inform(L"F5   Sauvegarde rapide sur disque",checkpoint.extended ?
+                   "F5 saved with FFNx inventory":"F5 saved");
+        } else {
+            inform(L"F5   Sauvegarde rapide pour cette session","F5 saved to session memory");
+        }
     } else {
         inform(L"Échec de la sauvegarde rapide","F5 invalid state or write failed");
     }
@@ -142,8 +155,6 @@ void capture(DWORD loop) {
 // FF8 then executes its normal post-load transition, never a title/menu frame.
 void __cdecl enterLoad(void* game) {
     auto& s=pending.slot.save;
-    if (initialize) fn<Callback>(0x470440)(game); // normal post-credits setup
-    initialize=false;
     if (leaving==Scene::battle) {
         // Close the battle UI without awarding XP or writing a result.
         fn<Proc>(0x46b440)();
@@ -203,7 +214,16 @@ bool tryKey(WPARAM key) {
     if (!g || at<HWND>(g+0x5c)!=window || loading || at<DWORD>(g+0xa64) ||
         at<DWORD>(0x209a798)) return false;
     const auto loop=at<DWORD>(g+0xb40);
+    // Let startup and credits finish before checking FFNx's runtime layout.
+    // FFNx installs the appropriate ability hooks when it loads the kernel.
+    if (loop!=Title && loop!=Menu && loop!=Field && loop!=World && loop!=Fight && loop!=Rewards)
+        return false;
     const auto scene=loop==Fight ? activeScene() : Scene::none;
+    if (!nativeGfAbilityLayout(reinterpret_cast<const Byte*>(0x495d80))) {
+        inform(L"Sauvegarde rapide désactivée : capacités GF incompatibles",
+               "Quick save/load refused: unsupported GF ability layout");
+        return true;
+    }
     if (loop==Fight) {
         if (scene==Scene::none) return false;
         const bool battle=scene==Scene::battle;
@@ -247,14 +267,25 @@ bool tryKey(WPARAM key) {
             return true;
         }
         if (!canCapture(loop)) return false;
+        if (invalidFolder) {
+            inform(L"FF8_QUICKSAVE_DIR : chemin absolu invalide","Invalid quicksave directory");
+            return true;
+        }
         capture(loop);
         return true;
-    } else if (loop!=Title && loop!=Menu && loop!=Field && loop!=World && loop!=Rewards &&
-               loop!=Credits) {
-        return false;
+    }
+    if (invalidFolder) {
+        inform(L"FF8_QUICKSAVE_DIR : chemin absolu invalide","Invalid quicksave directory");
+        return true;
     }
     bool backup=false;
-    if (!Files::read(files.current,pending)) {
+    if (!files.configured()) {
+        if (!hasSessionSave) {
+            inform(L"Aucune sauvegarde rapide pour cette session","F9 no session save");
+            return true;
+        }
+        pending=sessionSave;
+    } else if (!Files::read(files.current,pending)) {
         if (!Files::read(files.backup,pending)) {
             inform(L"Aucune sauvegarde rapide valide","F9 no valid file");
             return true;
@@ -278,7 +309,6 @@ bool tryKey(WPARAM key) {
     if (fn<Switch>(0x409a57)(&mod,reinterpret_cast<void*>(g))) {
         pendingItems=inventory.items;
         leaving=scene;
-        initialize=loop==Credits;
         loading=true;
         if (nativeImport) {
             inform(L"F9   Sauvegarde sans inventaire étendu",backup ?
@@ -325,14 +355,15 @@ LRESULT CALLBACK messages(int code,WPARAM mode,LPARAM data) {
     return CallNextHookEx(nullptr,code,mode,data);
 }
 DWORD WINAPI start(void*) {
+    if (!supported()) {
+        OutputDebugStringA("FFVIII Quick Save: unsupported FF8 executable. Disabled.");
+        return 0;
+    }
     wchar_t folder[MAX_PATH]{};
-    // Optional portable directory for isolated profiles or test installations.
-    DWORD len=GetEnvironmentVariableW(L"FF8_QUICKSAVE_DIR",folder,MAX_PATH);
-    if (len>=MAX_PATH) return 0;
-    if (!len && (FAILED(SHGetFolderPathW(nullptr,CSIDL_LOCAL_APPDATA,nullptr,0,folder)) ||
-        wcscat_s(folder,L"\\FFVIIIQuickSave"))) return 0;
-    if (!files.init(folder)) return 0;
-    if (!supported()) {files.note("Unsupported FF8 executable. Disabled.");return 0;}
+    // Disk storage is opt-in. With no directory selected, all checkpoints
+    // live in memory and the mod never opens a save or log file.
+    const DWORD len=GetEnvironmentVariableW(L"FF8_QUICKSAVE_DIR",folder,MAX_PATH);
+    invalidFolder=len>=MAX_PATH || (len && !files.init(folder));
     // Only the window thread of this instance; no global hotkeys or game-code patch.
     for (int i=0;i<1200;++i) {
         Sleep(50);
@@ -345,7 +376,7 @@ DWORD WINAPI start(void*) {
         HANDLE owner=OpenThread(SYNCHRONIZE,FALSE,thread);
         if (!owner) { files.note("FF8 window thread not found"); return 0; }
         HHOOK h=SetWindowsHookExW(WH_GETMESSAGE,messages,nullptr,thread);
-        files.note(h?"Quick Save 1.11 ready":"Could not register game keys");
+        files.note(h?"Quick Save 1.12 ready":"Could not register game keys");
         if (h) {
             WaitForSingleObject(owner,INFINITE);
             UnhookWindowsHookEx(h);

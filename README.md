@@ -14,21 +14,28 @@ Tested with the Steam Remastered setup using **Junction VIII 1.5.1** and **FFNx 
 
 | Where | F5 | F9 |
 | --- | --- | --- |
-| Field, world map, in-game menu | Saves progress and the return position to disk. | Loads the disk save directly. |
-| Battle | Saves combat state, including HP and ATB, for the current battle. | Restores that checkpoint or returns to the disk save if there is no checkpoint for this battle. |
-| Triple Triad | Saves card selection or the current board for this match. | Restores that checkpoint or returns to the disk save if there is no checkpoint for this match. |
+| Field, world map, in-game menu | Saves progress and the return position to the general quicksave. | Loads the general quicksave directly. |
+| Battle | Saves combat state, including HP and ATB, for the current battle. | Restores that checkpoint or loads the general quicksave. |
+| Triple Triad | Saves card selection or the current board for this match. | Restores that checkpoint or loads the general quicksave. |
 | Transition or video | Waits for a supported state. | Waits until the game can reload. |
-| Title screen | | Loads the disk save. |
+| Title screen | | Loads the general quicksave, if available. |
 
 When looking for an encounter, press **F5 before it starts**. Then use **F9 as soon as the enemies or cards appear** to return to the saved location.
 
-Checkpoints made during a battle or match expire when you leave that encounter or close the game. Your last disk save remains available. Reloading discards progress since the selected checkpoint without a confirmation step. A request held during a transition expires after 60 seconds. The window title displays the result, and F5 plays the save confirmation sound.
+Checkpoints made during a battle or match expire when you leave that encounter or close the game. The general quicksave lasts until you close the game unless you enable disk storage. Reloading discards progress since the selected checkpoint without a confirmation step. A request held during a transition expires after 60 seconds. The window title displays the result, and F5 plays the save confirmation sound.
 
-Loading from disk rebuilds the scene and runs its entry scripts. Dialogue or animations can replay. Tests cover field, world map on foot, the menu, ordinary battles and Triple Triad. Coverage of vehicles, cutscenes, summons and unusual scripted battles is limited.
+Loading the general quicksave rebuilds the scene and runs its entry scripts. Dialogue or animations can replay. Tests cover field, world map on foot, the menu, ordinary battles and Triple Triad. Coverage of vehicles, cutscenes, summons and unusual scripted battles is limited.
 
-## Save files
+## Optional disk storage
 
-The mod uses a separate directory at `%LOCALAPPDATA%\FFVIIIQuickSave`. Set `FF8_QUICKSAVE_DIR` before launch to use a different directory for a profile or test.
+Starting with 1.12, all quicksaves stay in memory by default and the mod creates no files. To keep the general quicksave after restarting the game, quit Junction VIII and start it from PowerShell with a dedicated absolute path. Choose a different folder for each profile or item configuration you want to keep separate.
+
+```powershell
+$env:FF8_QUICKSAVE_DIR = 'D:\FFVIII-Quicksaves\MyProfile'
+& "$env:LOCALAPPDATA\Programs\Junction VIII\Junction VIII.exe"
+```
+
+The folder's parent must already exist. F5 creates the selected folder if needed. To use your previous disk quicksaves, set `FF8_QUICKSAVE_DIR` to `"$env:LOCALAPPDATA\FFVIIIQuickSave"` in PowerShell. The mod uses its own files in the chosen folder and leaves regular FFVIII saves untouched.
 
 | File | Purpose |
 | --- | --- |
@@ -36,13 +43,13 @@ The mod uses a separate directory at `%LOCALAPPDATA%\FFVIIIQuickSave`. Set `FF8_
 | `previous.ff8qs` | Previous validated save, used if the latest file is missing or damaged |
 | `QuickSave.log` | Mod initialization and hotkey results |
 
-Quicksaves use their own files. F5 leaves your regular FFVIII saves untouched.
+## Compatibility limits
 
-### FFNx extended inventory
+- **Cronos Demo** is incompatible. The manifest declares a conflict so Junction VIII blocks using both mods together. For manual installations, disable Quick Save before playing Cronos.
+- **Extended GF abilities** stored outside the native savemap, such as AddMoreAbility's learned IDs 128 and above, are unsupported. Quick Save refuses F5 and F9 if it detects a changed GF ability layout.
+- **Other save extensions and gameplay overhauls** may keep data outside the captured state. Use Quick Save only with a setup you have verified. Switching profiles or changing item and ability definitions between save and load is unsupported.
 
-Version 1.11 supports **AddMoreItems** in FFNx 1.25.2.0. Disk quicksaves store all 255 item slots, including quantities and slot order. Battle checkpoints also capture the active battle item list and pending selections. Triple Triad checkpoints include the extended inventory alongside the match state. Reload with the same item definitions and profile you used to save.
-
-This compatibility covers FFNx's AddMoreItems data. With FFNx 1.25.2.0, use the original 4:3 aspect ratio for AddMoreItems to avoid the [FFNx title-screen crash fixed upstream](https://github.com/julianxhokaxhiu/FFNx/pull/1143).
+**AddMoreItems** in FFNx 1.25.2.0 is supported. Quicksaves store all 255 item slots, including quantities and slot order. Battle checkpoints also capture the active battle item list and pending selections. With FFNx 1.25.2.0, use 4:3 for AddMoreItems to avoid the [FFNx title-screen crash fixed upstream](https://github.com/julianxhokaxhiu/FFNx/pull/1143).
 
 Older quicksaves still load. With AddMoreItems active, F9 imports the original 198 slots from those files and starts with an empty extension. F9 shows a notice when it imports such a save. To restore items missing from an older quicksave, load a regular save that contains them and make a fresh quicksave with F5. If an extended quicksave is loaded while the extension is inactive or its layout is unrecognized, F9 leaves the running game and the quicksave intact.
 

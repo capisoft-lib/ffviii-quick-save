@@ -1,16 +1,24 @@
 #include "../src/storage.h"
+#include "../src/ffnx_abilities.h"
 #include <cassert>
 using namespace quick;
 int main() {
     wchar_t dir[MAX_PATH],root[MAX_PATH];
     assert(GetTempPathW(MAX_PATH,root));
     swprintf_s(dir,L"%sFF8QuickTest-%lu",root,GetCurrentProcessId());
-    assert(CreateDirectoryW(dir,nullptr));
     Files files;
+    assert(!files.configured());
+    files.note("No disk log without opt-in");
+    assert(!files.init(L"."));
+    assert(!files.init(L"C:relative"));
     assert(files.init(dir));
+    assert(files.configured() && GetFileAttributesW(dir)==INVALID_FILE_ATTRIBUTES);
+    files.note("The specified folder does not exist yet");
+    assert(GetFileAttributesW(dir)==INVALID_FILE_ATTRIBUTES);
     Checkpoint a{},b{},loaded{};
     assert(!Files::read(files.current,loaded));
     assert(!files.write(a));
+    assert(GetFileAttributesW(dir)==INVALID_FILE_ATTRIBUTES);
     a.slot.save.put(0xd40,1);
     a.slot.save.put(0xd42,165);
     memcpy(a.slot.save.data+0xd60,"FF-8",4);
@@ -68,4 +76,14 @@ int main() {
     assert(Files::read(files.current,loaded) && !loaded.extended && loaded.slot.save.module()==1);
     assert(DeleteFileW(files.current) && DeleteFileW(files.backup) && RemoveDirectoryW(dir));
     puts("PASS - legacy and extended saves, 10592 corruptions, validation, rotation and recovery");
+    Byte gfStats[0x61]{0x83,0xec,0x0c,0x53,0x8b,0x5c,0x24,0x14};
+    const Byte mask[]={0xc7,0x44,0x24,0x14,0x02,0x00,0x00,0x00};
+    memcpy(gfStats+0x59,mask,sizeof(mask));
+    assert(nativeGfAbilityLayout(gfStats));
+    gfStats[0x5d]=4;
+    assert(!nativeGfAbilityLayout(gfStats));
+    gfStats[0x5d]=2;
+    gfStats[0]=0xe9;
+    assert(!nativeGfAbilityLayout(gfStats));
+    puts("PASS - explicit disk storage and rejection of changed GF ability layouts");
 }
