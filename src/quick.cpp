@@ -1,7 +1,7 @@
 // Junction VIII LoadLibrary plugin, for the FFNx 1.25.2 US Nvidia executable.
 #define WIN32_LEAN_AND_MEAN
 #include "storage.h"
-#include "encounter.h"
+#include "ffnx_inventory.h"
 #include <shlobj.h>
 #include <bcrypt.h>
 
@@ -9,7 +9,8 @@ namespace {
 using namespace quick;
 static_assert(sizeof(void*) == 4, "Build for Win32");
 Files files;
-Slot pending;
+Checkpoint pending;
+Byte* pendingItems;
 bool loading = false;
 HWND window;
 wchar_t before[256], notice[256];
@@ -29,6 +30,7 @@ constexpr DWORD Menu = 0x4a22c0, Fight = 0x47cf60, Rewards = 0x4a2690;
 constexpr DWORD Credits = 0x52da20;
 bool initialize=false;
 Encounter<> point{};
+EncounterInventory pointInventory{};
 Callback previousExit;
 Scene leaving;
 constexpr uintptr_t Live = 0x1cfdc58;
@@ -91,7 +93,13 @@ bool canCapture(DWORD loop) {
         at<uint16_t>(0x1cd2fc0)!=75 && at<uintptr_t>(0x1d9cf88);
 }
 void capture(DWORD loop) {
-    Slot slot{};
+    const auto inventory=InventoryBinding::find(Scene::none);
+    if (inventory.mode==InventoryBinding::Mode::unknown) {
+        inform(L"F5   Inventaire FFNx incompatible","F5 unrecognized inventory runtime");
+        return;
+    }
+    Checkpoint checkpoint{};
+    auto& slot=checkpoint.slot;
     auto& save=slot.save;
     // The menu normally snapshots the party only after leaving gameplay.
     // Run that operation on the game thread, restoring its scratch fields.
@@ -114,10 +122,17 @@ void capture(DWORD loop) {
         save.put(0xd42,at<uint16_t>(0x1cd2fc0));
         save.put(0xd44,at<uint16_t>(0x1ce4880));
     }
+    if (inventory.items) {
+        checkpoint.extended=true;
+        memcpy(&checkpoint.inventory,inventory.items,sizeof(checkpoint.inventory));
+        checkpoint.inventory.normalize();
+        checkpoint.inventory.project(save);
+    }
     slot.seal();
-    if (files.write(slot)) {
+    if (files.write(checkpoint)) {
         fn<void(__cdecl*)(int)>(0x4b92c0)(0x13); // game's save-confirmation sound
-        inform(L"F5   Sauvegarde rapide effectuée","F5 saved");
+        inform(L"F5   Sauvegarde rapide effectuée",checkpoint.extended ?
+               "F5 saved with FFNx inventory":"F5 saved");
     } else {
         inform(L"Échec de la sauvegarde rapide","F5 invalid state or write failed");
     }
@@ -126,7 +141,7 @@ void capture(DWORD loop) {
 // FFHandleModuleChange invokes this once, AFTER the previous module's exit.
 // FF8 then executes its normal post-load transition, never a title/menu frame.
 void __cdecl enterLoad(void* game) {
-    auto& s=pending.save;
+    auto& s=pending.slot.save;
     if (initialize) fn<Callback>(0x470440)(game); // normal post-credits setup
     initialize=false;
     if (leaving==Scene::battle) {
@@ -151,6 +166,10 @@ void __cdecl enterLoad(void* game) {
     at<uint16_t>(0x1cdbfe8)=0x49;
     at<DWORD>(0x1cd2ec8)=0;
     at<Save>(Live)=s;
+    if (pendingItems) {
+        memcpy(pendingItems,&pending.inventory,sizeof(pending.inventory));
+        pendingItems=nullptr;
+    }
     at<uint16_t>(0x1d2bad2)=uint16_t(s.get(0xcdc)+s.get(0xcd0)+s.get(0xce2)+s.get(0xce0)+s.get(10));
     fn<Proc>(0x495ef0)();  // recompute derived stats
     fn<Proc>(0x4c2ff0)();
@@ -192,6 +211,11 @@ bool tryKey(WPARAM key) {
             // F9 can leave as soon as the HUD exists. F5 needs all actors.
             if (battle && (at<DWORD>(0x1d27b04)!=4 || at<Byte>(0x1d280c3) ||
                            at<Byte>(0x1cff6e7))) return false;
+            const auto inventory=InventoryBinding::find(scene);
+            if (inventory.mode==InventoryBinding::Mode::unknown) {
+                inform(L"F5   Inventaire FFNx incompatible","F5 unrecognized encounter inventory");
+                return true;
+            }
             auto& exit=at<Callback>(g+0xb3c);
             if (!exit) return false;
             if (exit!=endEncounter) {
@@ -199,12 +223,20 @@ bool tryKey(WPARAM key) {
                 exit=endEncounter;
             }
             point.capture(scene);
+            pointInventory.capture(inventory);
             fn<void(__cdecl*)(int)>(0x4b92c0)(0x13);
             inform(battle?L"F5   Combat mémorisé pour cette rencontre":L"F5   Triple Triad mémorisé pour ce match",
                    battle?"F5 battle captured":"F5 cards captured");
             return true;
         }
-        if (at<Callback>(g+0xb3c)==endEncounter && point.restore(scene)) {
+        if (at<Callback>(g+0xb3c)==endEncounter && point.contains(scene)) {
+            const auto inventory=InventoryBinding::find(scene);
+            if (!pointInventory.matches(inventory)) {
+                inform(L"F9   Inventaire FFNx incompatible","F9 encounter inventory mismatch");
+                return true;
+            }
+            point.restore(scene);
+            pointInventory.restore(inventory);
             inform(battle?L"F9   Combat restauré":L"F9   Triple Triad restauré",
                    battle?"F9 battle restored":"F9 cards restored");
             return true;
@@ -229,14 +261,32 @@ bool tryKey(WPARAM key) {
         }
         backup=true;
     }
+    const auto inventory=InventoryBinding::find(Scene::none);
+    if (inventory.mode==InventoryBinding::Mode::unknown ||
+        (pending.extended && !inventory.items)) {
+        inform(L"F9   Inventaire FFNx incompatible","F9 incompatible inventory for disk save");
+        return true;
+    }
+    const bool nativeImport=inventory.items && !pending.extended;
+    if (nativeImport) {
+        pending.inventory=Inventory::fromNative(pending.slot.save);
+        pending.inventory.project(pending.slot.save);
+        pending.slot.seal();
+    }
     Module mod{{},enterLoad,fn<Callback>(0x56d970),fn<Callback>(0x470630),{}};
     using Switch = int (__cdecl*)(const Module*,void*);
     if (fn<Switch>(0x409a57)(&mod,reinterpret_cast<void*>(g))) {
+        pendingItems=inventory.items;
         leaving=scene;
         initialize=loop==Credits;
         loading=true;
-        inform(backup?L"F9   Restauration de la copie de secours":L"F9   Chargement rapide",
-               backup?"F9 queued backup":"F9 queued");
+        if (nativeImport) {
+            inform(L"F9   Sauvegarde sans inventaire étendu",backup ?
+                   "F9 queued backup, imported native inventory":"F9 queued, imported native inventory");
+        } else {
+            inform(backup ? L"F9   Restauration de la copie de secours":L"F9   Chargement rapide",
+                   backup ? "F9 queued backup":(pending.extended ? "F9 queued with FFNx inventory":"F9 queued"));
+        }
         return true;
     }
     return false;
@@ -295,7 +345,7 @@ DWORD WINAPI start(void*) {
         HANDLE owner=OpenThread(SYNCHRONIZE,FALSE,thread);
         if (!owner) { files.note("FF8 window thread not found"); return 0; }
         HHOOK h=SetWindowsHookExW(WH_GETMESSAGE,messages,nullptr,thread);
-        files.note(h?"Quick Save 1.1 ready":"Could not register game keys");
+        files.note(h?"Quick Save 1.11 ready":"Could not register game keys");
         if (h) {
             WaitForSingleObject(owner,INFINITE);
             UnhookWindowsHookEx(h);

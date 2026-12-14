@@ -59,8 +59,9 @@ public:
         kind=scene;
         if (kind!=Scene::none) transfer(false);
     }
+    bool contains(Scene scene) const { return scene!=Scene::none && scene==kind; }
     bool restore(Scene scene) {
-        if (scene==Scene::none || scene!=kind) return false;
+        if (!contains(scene)) return false;
         transfer(true);
         return true;
     }

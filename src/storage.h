@@ -1,7 +1,7 @@
 #pragma once
 #include <windows.h>
 #include <stdio.h>
-#include "slot.h"
+#include "inventory.h"
 
 namespace quick {
 struct Files {
@@ -15,26 +15,41 @@ struct Files {
         swprintf_s(log,L"%s\\QuickSave.log",folder);
         return true;
     }
-    static bool read(const wchar_t* path, Slot& result) {
+    static bool read(const wchar_t* path, Checkpoint& result) {
         HANDLE f = CreateFileW(path,GENERIC_READ,FILE_SHARE_READ|FILE_SHARE_DELETE,nullptr,
                                 OPEN_EXISTING,FILE_ATTRIBUTE_NORMAL,nullptr);
         if (f==INVALID_HANDLE_VALUE) return false;
-        DWORD n=0;
         LARGE_INTEGER size{};
-        bool ok = GetFileSizeEx(f,&size) && size.QuadPart==sizeof(Slot) &&
-            ReadFile(f,&result,sizeof(Slot),&n,nullptr) && n==sizeof(Slot) && result.valid();
+        bool ok=false;
+        if (GetFileSizeEx(f,&size)) {
+            DWORD n=0;
+            if (size.QuadPart==sizeof(Slot)) {
+                Slot slot{};
+                ok=ReadFile(f,&slot,sizeof(slot),&n,nullptr) && n==sizeof(slot) && slot.valid();
+                if (ok) result={slot,{},false};
+            } else if (size.QuadPart==sizeof(ExtendedSlot)) {
+                ExtendedSlot slot{};
+                ok=ReadFile(f,&slot,sizeof(slot),&n,nullptr) && n==sizeof(slot) && slot.decode(result);
+            }
+        }
         CloseHandle(f);
         return ok;
     }
-    bool write(const Slot& slot) const {
-        if (!slot.valid()) return false;
+    bool write(const Checkpoint& point) const {
+        if (!point.slot.valid()) return false;
+        const ExtendedSlot extended(point);
+        Checkpoint check{};
+        if (point.extended && !extended.decode(check)) return false;
+        const void* bytes=point.extended ? static_cast<const void*>(&extended) : &point.slot;
+        const DWORD size=point.extended ? sizeof(extended) : sizeof(point.slot);
         HANDLE f = CreateFileW(temp,GENERIC_WRITE,0,nullptr,CREATE_ALWAYS,FILE_ATTRIBUTE_NORMAL,nullptr);
         if (f==INVALID_HANDLE_VALUE) return false;
         DWORD n=0;
-        bool ok = WriteFile(f,&slot,sizeof(slot),&n,nullptr) && n==sizeof(slot) && FlushFileBuffers(f);
+        bool ok=WriteFile(f,bytes,size,&n,nullptr) && n==size && FlushFileBuffers(f);
         CloseHandle(f);
-        Slot check{};
-        ok = ok && read(temp,check) && !memcmp(&check,&slot,sizeof(slot));
+        ok=ok && read(temp,check) && check.extended==point.extended &&
+            !memcmp(&check.slot,&point.slot,sizeof(Slot)) &&
+            (!point.extended || !memcmp(&check.inventory,&point.inventory,sizeof(Inventory)));
         if (ok && read(current,check)) {
             // Make the last verified file the backup before installing the new one.
             ok = CopyFileW(current,backup,FALSE)!=FALSE;

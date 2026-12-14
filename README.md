@@ -36,9 +36,19 @@ The mod uses a separate directory at `%LOCALAPPDATA%\FFVIIIQuickSave`. Set `FF8_
 | `previous.ff8qs` | Previous validated save, used if the latest file is missing or damaged |
 | `QuickSave.log` | Mod initialization and hotkey results |
 
+Quicksaves use their own files. F5 leaves your regular FFVIII saves untouched.
+
+### FFNx extended inventory
+
+Version 1.11 supports **AddMoreItems** in FFNx 1.25.2.0. Disk quicksaves store all 255 item slots, including quantities and slot order. Battle checkpoints also capture the active battle item list and pending selections. Triple Triad checkpoints include the extended inventory alongside the match state. Reload with the same item definitions and profile you used to save.
+
+This compatibility covers FFNx's AddMoreItems data. With FFNx 1.25.2.0, use the original 4:3 aspect ratio for AddMoreItems to avoid the [FFNx title-screen crash fixed upstream](https://github.com/julianxhokaxhiu/FFNx/pull/1143).
+
+Older quicksaves still load. With AddMoreItems active, F9 imports the original 198 slots from those files and starts with an empty extension. F9 shows a notice when it imports such a save. To restore items missing from an older quicksave, load a regular save that contains them and make a fresh quicksave with F5. If an extended quicksave is loaded while the extension is inactive or its layout is unrecognized, F9 leaves the running game and the quicksave intact.
+
 ## Build and tests
 
-Run `./build.ps1 -Tests` in PowerShell with the Visual Studio C++ x86 tools and Junction VIII installed. Pass `-Junction` if Junction VIII is in a custom installation folder. The script builds the DLL, creates the package in `dist` with AppWrapper and checks both archive entries against their inputs.
+Run `./build.ps1 -Tests` in PowerShell 7 with the Visual Studio C++ x86 tools and Junction VIII installed. Pass `-Junction` if Junction VIII is in a custom installation folder. The script builds the DLL, creates the package in `dist` with AppWrapper and checks both archive entries against their inputs.
 
 Unit tests cover file integrity, backup recovery, and temporary checkpoint replacement and expiry. In-game verification used simulated key presses and engine state checks in an isolated copy of the game.
 

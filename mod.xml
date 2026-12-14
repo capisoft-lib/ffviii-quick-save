@@ -3,8 +3,8 @@
   <ID>12a36144-074c-49bb-9cc3-a1f730df7644</ID>
   <Name>FFVIII Quick Save</Name>
   <Author>Capitaine</Author>
-  <Version>1.10</Version>
+  <Version>1.11</Version>
   <Category>Gameplay</Category>
-  <Description>Press F5 to quicksave while exploring or from the in-game menu. In battle and Triple Triad, F5 saves a temporary checkpoint for the current encounter. F9 restores that checkpoint or reloads your quicksave from disk without returning to the title screen. Requires the FF8 1.2 US Nvidia executable and FFNx.</Description>
+  <Description>Press F5 to save while exploring or from the in-game menu. In battle and Triple Triad, F5 keeps a checkpoint in memory for the current encounter. F9 restores that checkpoint or loads your quicksave from disk without returning to the title screen. Supports the FFNx AddMoreItems extended inventory. Requires the FF8 1.2 US Nvidia executable and FFNx.</Description>
   <LoadLibrary>FF8QuickSave.dll</LoadLibrary>
 </ModInfo>
